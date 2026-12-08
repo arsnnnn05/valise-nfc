@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Valise retrouvée</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --text: #1d1d1b; --muted: #6b6a66;
+    --accent: #1f5eff; --accent-text: #ffffff; --border: #e3e1dc;
+    --ok: #157a3c; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141414; --card: #1e1e1e; --text: #f2f2f0; --muted: #a3a29e;
+      --accent: #5b8bff; --accent-text: #0b0b0b; --border: #333331;
+      --ok: #5cc985; --err: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center; padding: 24px 16px;
+  }
+  main { width: 100%; max-width: 440px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
+  .icon { font-size: 40px; line-height: 1; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  input[type=email], textarea {
+    width: 100%; padding: 12px; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  }
+  textarea { min-height: 80px; resize: vertical; }
+  .consent { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; color: var(--muted); font-size: 14px; }
+  .consent input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+  button {
+    width: 100%; margin-top: 20px; padding: 14px; font: inherit; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); border: 0; border-radius: 10px; cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: default; }
+  .msg { margin-top: 16px; font-size: 15px; }
+  .msg.err { color: var(--err); }
+  .done h1 { color: var(--ok); }
+  .hidden { display: none; }
+  .small { font-size: 13px; color: var(--muted); margin-top: 20px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card" id="form-card">
+    <div class="icon" aria-hidden="true">🧳</div>
+    <h1>Vous avez trouvé une valise oubliée</h1>
+    <p>Merci ! Laissez votre adresse mail : le propriétaire sera prévenu et pourra vous recontacter pour la récupérer.</p>
+    <form id="form" novalidate>
+      <label for="email">Votre adresse mail</label>
+      <input id="email" type="email" autocomplete="email" required maxlength="254" placeholder="vous@exemple.fr">
+      <label for="message">Message (facultatif)</label>
+      <textarea id="message" maxlength="500" placeholder="Ex. : trouvée gare de Lyon, déposée à l'accueil"></textarea>
+      <label class="consent">
+        <input id="consent" type="checkbox" required>
+        <span>J'accepte que mon adresse mail soit utilisée uniquement pour être recontacté(e) au sujet de cette valise. Elle sera supprimée une fois la valise récupérée.</span>
+      </label>
+      <button type="submit" id="submit">Prévenir le propriétaire</button>
+      <div class="msg err hidden" id="error" role="alert"></div>
+    </form>
+  </div>
+
+  <div class="card done hidden" id="done-card">
+    <div class="icon" aria-hidden="true">✅</div>
+    <h1>C'est envoyé, merci !</h1>
+    <p>Le propriétaire a été prévenu. Il vous écrira à l'adresse indiquée.</p>
+  </div>
+
+  <div class="card hidden" id="unknown-card">
+    <div class="icon" aria-hidden="true">❓</div>
+    <h1>Puce non reconnue</h1>
+    <p>Cette puce n'est pas enregistrée dans notre système. Merci de rapporter la valise à l'accueil le plus proche.</p>
+  </div>
+
+  <p class="small">Aucune donnée n'est revendue ni partagée.</p>
+</main>
+
+<script>
+  // Clé publique : elle permet seulement d'AJOUTER des lignes (règles RLS côté Supabase).
+  const SUPABASE_URL = "https://rlnonrhxwwpubsxcvrxi.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_uADyUcu0IiL1b1FyWj3ydA_daqoBQjL";
+
+  const tag = new URLSearchParams(location.search).get("tag") || "";
+  const $ = (id) => document.getElementById(id);
+
+  function show(id) {
+    ["form-card", "done-card", "unknown-card"].forEach((c) => $(c).classList.toggle("hidden", c !== id));
+  }
+
+  async function insert(table, row) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_KEY,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify(row),
+    });
+    if (res.ok) return "ok";
+    const body = await res.json().catch(() => ({}));
+    if (body.code === "23503") return "unknown_tag";
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
+
+  // 1) Enregistre le scan dès l'ouverture de la page (une fois par session et par puce).
+  async function logScan() {
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(tag)) { show("unknown-card"); return; }
+    let already = false;
+    try { already = sessionStorage.getItem("scan-" + tag) === "1"; } catch (e) {}
+    if (already) return;
+    try {
+      const r = await insert("scans", { tag_id: tag });
+      if (r === "unknown_tag") { show("unknown-card"); return; }
+      try { sessionStorage.setItem("scan-" + tag, "1"); } catch (e) {}
+    } catch (e) { /* le formulaire reste utilisable même si le scan n'est pas enregistré */ }
+  }
+
+  // 2) Envoie le signalement quand on clique sur le bouton.
+  $("form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const email = $("email").value.trim();
+    const message = $("message").value.trim();
+    const err = $("error");
+    err.classList.add("hidden");
+
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "Adresse mail invalide."; err.classList.remove("hidden"); return; }
+    if (!$("consent").checked) { err.textContent = "Merci de cocher la case de consentement."; err.classList.remove("hidden"); return; }
+
+    $("submit").disabled = true;
+    $("submit").textContent = "Envoi…";
+    try {
+      const r = await insert("signalements", { tag_id: tag, email, message: message || null, consentement: true });
+      if (r === "unknown_tag") { show("unknown-card"); return; }
+      show("done-card");
+    } catch (e) {
+      err.textContent = "L'envoi a échoué. Vérifiez votre connexion et réessayez.";
+      err.classList.remove("hidden");
+      $("submit").disabled = false;
+      $("submit").textContent = "Prévenir le propriétaire";
+    }
+  });
+
+  logScan();
+</script>
+</body>
+</html>
