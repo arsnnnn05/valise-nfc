@@ -1,33 +1,35 @@
-# Valise NFC — retrouver une valise oubliée
+# Valise NFC
 
-Une puce NFC collée sur la valise permet à la personne qui la trouve de prévenir le propriétaire en 30 secondes, depuis son téléphone, sans application.
+Prototype étudiant : prévenir automatiquement un voyageur qui oublie sa valise dans le train. Non affilié à la SNCF.
+
+**Pourquoi** : 360 objets ou bagages oubliés chaque semaine dans les gares et les trains en France, 19 minutes d'interruption de trafic en moyenne par incident (source : Groupe SNCF, « Bagage abandonné : notre dispositif »).
 
 ## Comment ça marche
 
-1. **La puce** — Chaque valise porte une puce NFC (13,56 MHz, type NTAG213). On y écrit une seule fois une adresse web avec l'identifiant de la valise, par exemple `https://arsnnnn05.github.io/valise-nfc/?tag=V001`, puis on verrouille la puce pour que personne ne puisse la modifier.
-2. **Le scan** — La personne qui trouve la valise approche son téléphone (iPhone ou Android). Le téléphone lit la puce et ouvre la page web. L'ouverture est enregistrée : *valise V001 scannée à telle heure*.
-3. **Le signalement** — Sur la page, la personne laisse son adresse mail (et un message si elle veut), coche la case de consentement et clique sur « Prévenir le propriétaire ».
-4. **La base de données** — Supabase reçoit le scan et le signalement. Le public peut seulement *ajouter* des lignes, jamais lire les données des autres.
-5. **Le tableau de bord** — Sur l'ordinateur, le propriétaire suit l'état de chaque valise : *en service → scannée → contact reçu → mail envoyé → récupérée*.
-6. **Le mail** — Quand il le décide, le propriétaire envoie un mail à la personne qui a scanné, depuis le tableau de bord. Une fois la valise récupérée, il supprime les adresses mail.
+1. **La puce** : une puce NFC NTAG213 sur la valise contient l'adresse de la page et l'identifiant de la valise (`…/valise-nfc/?tag=V001`). Elle est écrite une fois puis verrouillée.
+2. **L'enregistrement** : avant le départ, le voyageur scanne la puce avec son téléphone (iPhone ou Android). La page s'ouvre, il saisit son mail, sa référence de billet, son train et sa voiture. La valise est associée à son billet.
+3. **L'arrivée** : quand le train arrive, l'opérateur le signale dans le tableau de bord.
+4. **La récupération** : le voyageur rescanne la puce et appuie sur « J'ai récupéré ma valise ».
+5. **L'oubli** : sans confirmation après le délai prévu (5 min par défaut), la valise passe en « oubliée » et le tableau de bord envoie automatiquement un mail au voyageur.
+6. **La perte** : à tout moment pendant le trajet, le voyageur peut appuyer sur « Je ne sais plus où est ma valise ». L'opérateur voit l'alerte.
 
 ## Les briques
 
-| Brique | Rôle | Où |
-|---|---|---|
-| Puce NFC NTAG213 | Contient l'adresse de la page | Sur la valise |
-| `index.html` | Page publique (scan + formulaire) | GitHub Pages |
-| Supabase `valise-nfc` | Tables `valises`, `scans`, `signalements` | Région Paris |
-| Tableau de bord | Suivi des valises + envoi des mails | Artifact Claude privé |
+| Brique | Rôle |
+|---|---|
+| Puce NFC NTAG213 (13,56 MHz) | Ouvre la page quand on la scanne |
+| Page web (`index.html`, GitHub Pages) | Enregistrement, récupération, signalement de perte |
+| Supabase (Paris) | Tables `valises`, `scans`, `trajets` |
+| Tableau de bord (artifact Claude privé) | Suivi par train, arrivée, mails d'oubli via Gmail |
 
-## Ajouter une valise
+## Sécurité et données
 
-1. Dans Supabase : `insert into valises (tag_id, nom) values ('V002', 'Valise bleue');`
-2. Avec l'app **NFC Tools** : Écrire → Ajouter un enregistrement → URL → `https://arsnnnn05.github.io/valise-nfc/?tag=V002` → approcher la puce.
-3. Tester le scan avec un téléphone, puis verrouiller la puce (Autres → Verrouiller la puce — irréversible).
+- La page n'a accès qu'à 4 fonctions (état de la puce, enregistrer, confirmer, signaler) : elle ne peut lire aucune donnée.
+- Les mails et billets ne sont visibles que dans le tableau de bord.
+- Consentement demandé à l'enregistrement. Les trajets terminés s'effacent depuis le tableau de bord (RGPD).
 
-## Sécurité et données personnelles
+## Limites du prototype
 
-- La clé Supabase dans `index.html` est publique par conception : les règles RLS n'autorisent que l'ajout de scans et de signalements, pour des valises qui existent.
-- Les adresses mail ne sont visibles que dans le tableau de bord du propriétaire.
-- Consentement explicite demandé ; adresses supprimées une fois la valise récupérée (RGPD).
+- Le tableau de bord envoie les mails seulement quand il est ouvert sur un ordinateur.
+- L'arrivée du train est déclarée à la main. En production, elle viendrait des horaires en temps réel.
+- Les badges du kit Arduino (MIFARE Classic) ne sont pas lisibles par un iPhone : il faut des puces NTAG213.
